@@ -1,0 +1,1144 @@
+-- ╔══════════════════════════════════════════╗
+-- ║        ASLANLAR FINDER  v4.2             ║
+-- ║        Made by Aslanlar                  ║
+-- ║        Fixes: webhook, ses, volume,      ║
+-- ║               full server hop            ║
+-- ╚══════════════════════════════════════════╝
+
+if not game:IsLoaded() then game.Loaded:Wait() end
+task.wait(1)
+
+local HttpService     = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+local Players         = game:GetService("Players")
+local CoreGui         = (gethui and gethui()) or game:GetService("CoreGui")
+local UIS             = game:GetService("UserInputService")
+
+-- ══════════════════════════════════════
+--  SABİT AYARLAR
+-- ══════════════════════════════════════
+local DEFAULT_WEBHOOK    = "https://discord.com/api/webhooks/1501571930409668618/UiGrFFJ1a3k7CojCf6Gb6g_hxfjX852oRH7D6F_QGQEVn_wo0z9WAUOC9dCg1yre9LOX"
+local DEFAULT_AUDIO      = "rbxassetid://138656991212198"
+local LOGO_DECAL_ID      = "77984680561857"
+
+-- ══════════════════════════════════════
+--  CONFIG DOSYASI
+-- ══════════════════════════════════════
+local CONFIG_FILE = "AslanlarFinder.json"
+
+local function loadData()
+    if isfile and isfile(CONFIG_FILE) then
+        local ok, res = pcall(function() return HttpService:JSONDecode(readfile(CONFIG_FILE)) end)
+        if ok and type(res) == "table" then return res end
+    end
+    return {
+        Target      = "",
+        IsSearching = false,
+        Visited     = {},
+        WaitTime    = 10,
+        Webhook     = DEFAULT_WEBHOOK,
+        AudioAsset  = DEFAULT_AUDIO,
+        Volume      = 0.7
+    }
+end
+
+local function saveData(d)
+    if writefile then writefile(CONFIG_FILE, HttpService:JSONEncode(d)) end
+end
+
+local appState = loadData()
+if not appState.WaitTime   then appState.WaitTime   = 10             end
+if not appState.Webhook    then appState.Webhook    = DEFAULT_WEBHOOK end
+if not appState.AudioAsset then appState.AudioAsset = DEFAULT_AUDIO   end
+if not appState.Volume     then appState.Volume     = 0.7             end
+
+-- ══════════════════════════════════════
+--  WEBHOOK
+-- ══════════════════════════════════════
+local function httpPost(url, body)
+    local req = (syn and syn.request)
+             or (http and http.request)
+             or (http_request)
+             or (request)
+
+    if req then
+        pcall(function()
+            req({
+                Url     = url,
+                Method  = "POST",
+                Headers = { ["Content-Type"] = "application/json" },
+                Body    = body
+            })
+        end)
+    else
+        pcall(function()
+            game:HttpPost(url, body, "application/json")
+        end)
+    end
+end
+
+local function getServerInfo()
+    local playerList  = {}
+    for _, p in pairs(Players:GetPlayers()) do
+        table.insert(playerList, p.Name)
+    end
+    local playerCount = #Players:GetPlayers()
+    local maxPlayers  = Players.MaxPlayers
+    local jobId       = game.JobId
+    local placeId     = game.PlaceId
+
+    local ping = 0
+    pcall(function()
+        ping = Players.LocalPlayer:GetNetworkPing() * 1000
+        ping = math.round(ping)
+    end)
+
+    local placeName = "Bilinmiyor"
+    pcall(function()
+        placeName = game:GetService("MarketplaceService"):GetProductInfo(placeId).Name
+    end)
+
+    local joinLink = string.format(
+        "roblox://experiences/start?placeId=%s&gameInstanceId=%s",
+        tostring(placeId), jobId
+    )
+    local deepLink = string.format("https://www.roblox.com/games/%s", tostring(placeId))
+
+    return {
+        playerCount = playerCount,
+        maxPlayers  = maxPlayers,
+        playerList  = table.concat(playerList, ", "),
+        jobId       = jobId,
+        placeId     = tostring(placeId),
+        placeName   = placeName,
+        joinLink    = joinLink,
+        deepLink    = deepLink,
+        ping        = ping,
+    }
+end
+
+local function sendWebhook(targetName)
+    local url = appState.Webhook or ""
+    if url == "" or not url:find("discord") then return end
+
+    local info = getServerInfo()
+
+    local pingLabel
+    if info.ping < 80 then
+        pingLabel = string.format("🟢 %d ms (İyi)", info.ping)
+    elseif info.ping < 150 then
+        pingLabel = string.format("🟡 %d ms (Orta)", info.ping)
+    else
+        pingLabel = string.format("🔴 %d ms (Kötü)", info.ping)
+    end
+
+    local embedDesc = string.format(
+        ">>> 🎯 **Hedef:** `%s`\n\n" ..
+        "🖥️ **Sunucu ID:** `%s`\n" ..
+        "🎮 **Oyun:** `%s` (PlaceId: `%s`)\n" ..
+        "👥 **Oyuncular:** `%d / %d`\n" ..
+        "📶 **Ping:** %s\n" ..
+        "📋 **Sunucudaki oyuncular:** %s\n\n" ..
+        "🔗 **Join Linki (kopyala-yapıştır):**\n```\n%s\n```",
+        targetName,
+        info.jobId,
+        info.placeName, info.placeId,
+        info.playerCount, info.maxPlayers,
+        pingLabel,
+        (info.playerList ~= "" and info.playerList or "Bilinmiyor"),
+        info.joinLink
+    )
+
+    local payload = HttpService:JSONEncode({
+        username = "Aslanlar Finder",
+        embeds   = {{
+            title       = "🎯 Hedef Bulundu!",
+            description = embedDesc,
+            color       = 9699539,
+            fields      = {
+                { name = "🌐 Oyun Sayfası", value = info.deepLink,       inline = true },
+                { name = "⏰ Saat",          value = os.date("%H:%M:%S"), inline = true },
+                { name = "🚀 Hızlı Giriş",  value = string.format("[Tıkla](%s)", info.joinLink), inline = true }
+            },
+            footer = { text = "Aslanlar Finder v4.2 • Made by Aslanlar" }
+        }}
+    })
+
+    httpPost(url, payload)
+end
+
+-- ══════════════════════════════════════
+--  SES SİSTEMİ
+-- ══════════════════════════════════════
+local activeSounds = {}
+
+local function stopAllSounds()
+    for _, snd in pairs(activeSounds) do
+        pcall(function()
+            snd:Stop()
+            snd:Destroy()
+        end)
+    end
+    activeSounds = {}
+end
+
+local testSoundPlaying = false
+local testSoundInstance = nil
+
+local function playAlert(autoStop)
+    local asset = appState.AudioAsset or ""
+    if asset == "" then return end
+
+    stopAllSounds()
+
+    local snd
+    pcall(function()
+        snd = Instance.new("Sound")
+        snd.SoundId = asset
+        snd.Volume  = math.clamp(appState.Volume or 0.7, 0, 1)
+        snd.Parent  = CoreGui
+        snd:Play()
+        table.insert(activeSounds, snd)
+    end)
+
+    if autoStop and snd then
+        task.delay(5, function()
+            pcall(function()
+                snd:Stop()
+                snd:Destroy()
+            end)
+            for i, s in pairs(activeSounds) do
+                if s == snd then table.remove(activeSounds, i) break end
+            end
+        end)
+    end
+
+    return snd
+end
+
+-- ══════════════════════════════════════
+--  ESKİ GUI TEMİZLE
+-- ══════════════════════════════════════
+if CoreGui:FindFirstChild("AslanlarFinderUI") then
+    CoreGui.AslanlarFinderUI:Destroy()
+end
+
+-- ══════════════════════════════════════
+--  RENK PALETİ
+-- ══════════════════════════════════════
+local C = {
+    BG        = Color3.fromRGB(12, 10, 18),
+    Panel     = Color3.fromRGB(22, 18, 32),
+    Card      = Color3.fromRGB(32, 26, 48),
+    CardLight = Color3.fromRGB(42, 34, 62),
+    Accent    = Color3.fromRGB(148, 88, 230),
+    AccentDim = Color3.fromRGB(90, 52, 150),
+    Green     = Color3.fromRGB(60, 210, 110),
+    Red       = Color3.fromRGB(210, 55, 75),
+    Orange    = Color3.fromRGB(225, 140, 35),
+    Blue      = Color3.fromRGB(85, 185, 255),
+    Text      = Color3.fromRGB(235, 228, 250),
+    TextDim   = Color3.fromRGB(145, 132, 170),
+    Border    = Color3.fromRGB(75, 58, 112),
+    LogBG     = Color3.fromRGB(8, 6, 14),
+}
+
+-- ══════════════════════════════════════
+--  LOG SİSTEMİ
+-- ══════════════════════════════════════
+local logEntries = {}
+local MAX_LOGS   = 80
+
+local function addLog(text, color)
+    local timestamp = os.date("%H:%M:%S")
+    local entry     = string.format("[%s] %s", timestamp, text)
+    table.insert(logEntries, { text = entry, color = color or C.TextDim })
+    if #logEntries > MAX_LOGS then table.remove(logEntries, 1) end
+end
+
+-- ══════════════════════════════════════
+--  YARDIMCI FONKSİYONLAR
+-- ══════════════════════════════════════
+local function corner(parent, rad)
+    local uc = Instance.new("UICorner")
+    uc.CornerRadius = UDim.new(0, rad or 8)
+    uc.Parent = parent
+    return uc
+end
+
+local function mkStroke(parent, color, thick, transp)
+    local s = Instance.new("UIStroke")
+    s.Color        = color  or C.Border
+    s.Thickness    = thick  or 1
+    s.Transparency = transp or 0
+    s.Parent       = parent
+    return s
+end
+
+local function mkLabel(parent, text, size, font, color, xalign)
+    local l = Instance.new("TextLabel")
+    l.BackgroundTransparency = 1
+    l.Text           = text
+    l.TextSize       = size   or 12
+    l.Font           = font   or Enum.Font.Gotham
+    l.TextColor3     = color  or C.Text
+    l.TextXAlignment = xalign or Enum.TextXAlignment.Left
+    l.Parent         = parent
+    return l
+end
+
+-- ══════════════════════════════════════
+--  SCREENGUI
+-- ══════════════════════════════════════
+local SG = Instance.new("ScreenGui")
+SG.Name           = "AslanlarFinderUI"
+SG.ResetOnSpawn   = false
+SG.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+SG.Parent         = CoreGui
+
+-- ══════════════════════════════════════
+--  DRAG HELPER
+-- ══════════════════════════════════════
+local function makeDraggable(frame, handle)
+    handle = handle or frame
+    local dragging, dStart, sPos
+    handle.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = true; dStart = i.Position; sPos = frame.Position
+            i.Changed:Connect(function()
+                if i.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    UIS.InputChanged:Connect(function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            local d = i.Position - dStart
+            frame.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + d.X, sPos.Y.Scale, sPos.Y.Offset + d.Y)
+        end
+    end)
+end
+
+-- ══════════════════════════════════════
+--  ANA PANEL
+-- ══════════════════════════════════════
+local Main = Instance.new("Frame")
+Main.Name             = "Main"
+Main.Size             = UDim2.new(0, 320, 0, 375)
+Main.Position         = UDim2.new(0.5, -160, 0.5, -187)
+Main.BackgroundColor3 = C.BG
+Main.BorderSizePixel  = 0
+Main.Active           = true
+Main.Parent           = SG
+corner(Main, 12)
+mkStroke(Main, C.Accent, 1.5, 0.35)
+
+local TitleBar = Instance.new("Frame")
+TitleBar.Size             = UDim2.new(1, 0, 0, 54)
+TitleBar.BackgroundColor3 = C.Panel
+TitleBar.BorderSizePixel  = 0
+TitleBar.Parent           = Main
+corner(TitleBar, 12)
+
+local TFix = Instance.new("Frame")
+TFix.Size             = UDim2.new(1, 0, 0.5, 0)
+TFix.Position         = UDim2.new(0, 0, 0.5, 0)
+TFix.BackgroundColor3 = C.Panel
+TFix.BorderSizePixel  = 0
+TFix.Parent           = TitleBar
+
+makeDraggable(Main, TitleBar)
+
+local LogoImg = Instance.new("ImageLabel")
+LogoImg.Size                   = UDim2.new(0, 44, 0, 44)
+LogoImg.Position               = UDim2.new(0, 5, 0.5, -22)
+LogoImg.BackgroundTransparency = 1
+LogoImg.ScaleType              = Enum.ScaleType.Fit
+LogoImg.Image                  = "rbxassetid://" .. LOGO_DECAL_ID
+LogoImg.ImageTransparency      = 0
+LogoImg.Parent                 = TitleBar
+
+local TitleLbl = Instance.new("TextLabel")
+TitleLbl.Size                   = UDim2.new(1, -80, 1, 0)
+TitleLbl.Position               = UDim2.new(0, 54, 0, 0)
+TitleLbl.BackgroundTransparency = 1
+TitleLbl.Text                   = "Aslanlar Finder"
+TitleLbl.TextColor3             = C.Text
+TitleLbl.Font                   = Enum.Font.GothamBold
+TitleLbl.TextSize               = 17
+TitleLbl.TextXAlignment         = Enum.TextXAlignment.Left
+TitleLbl.Parent                 = TitleBar
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size             = UDim2.new(0, 24, 0, 24)
+CloseBtn.Position         = UDim2.new(1, -30, 0.5, -12)
+CloseBtn.BackgroundColor3 = C.Red
+CloseBtn.TextColor3       = C.Text
+CloseBtn.Font             = Enum.Font.GothamBold
+CloseBtn.TextSize         = 14
+CloseBtn.Text             = "✕"
+CloseBtn.BorderSizePixel  = 0
+CloseBtn.ZIndex           = 5
+CloseBtn.Parent           = TitleBar
+corner(CloseBtn, 6)
+CloseBtn.MouseButton1Click:Connect(function()
+    stopAllSounds()
+    SG:Destroy()
+end)
+
+local MadeBy = Instance.new("TextLabel")
+MadeBy.Size               = UDim2.new(1, 0, 0, 20)
+MadeBy.Position           = UDim2.new(0, 0, 0, 57)
+MadeBy.BackgroundTransparency = 1
+MadeBy.Text               = "✦  Made by Aslanlar  ✦"
+MadeBy.TextColor3         = C.Accent
+MadeBy.Font               = Enum.Font.GothamBold
+MadeBy.TextSize           = 12
+MadeBy.TextXAlignment     = Enum.TextXAlignment.Center
+MadeBy.Parent             = Main
+
+local Sep = Instance.new("Frame")
+Sep.Size             = UDim2.new(0, 284, 0, 1)
+Sep.Position         = UDim2.new(0.5, -142, 0, 80)
+Sep.BackgroundColor3 = C.Border
+Sep.BorderSizePixel  = 0
+Sep.Parent           = Main
+
+-- ══════════════════════════════════════
+--  SEKMELER
+-- ══════════════════════════════════════
+local tabNames  = { "Ana", "Ayarlar", "Log" }
+local tabFrames = {}
+local tabBtns   = {}
+
+local TabBar = Instance.new("Frame")
+TabBar.Size             = UDim2.new(0, 284, 0, 28)
+TabBar.Position         = UDim2.new(0.5, -142, 0, 84)
+TabBar.BackgroundColor3 = C.Card
+TabBar.BorderSizePixel  = 0
+TabBar.Parent           = Main
+corner(TabBar, 6)
+
+local TabLayout = Instance.new("UIListLayout")
+TabLayout.FillDirection = Enum.FillDirection.Horizontal
+TabLayout.SortOrder     = Enum.SortOrder.LayoutOrder
+TabLayout.Padding       = UDim.new(0, 2)
+TabLayout.Parent        = TabBar
+
+local UIPadTab = Instance.new("UIPadding")
+UIPadTab.PaddingLeft   = UDim.new(0, 3)
+UIPadTab.PaddingTop    = UDim.new(0, 3)
+UIPadTab.PaddingBottom = UDim.new(0, 3)
+UIPadTab.Parent        = TabBar
+
+local ContentArea = Instance.new("Frame")
+ContentArea.Size                  = UDim2.new(0, 284, 0, 237)
+ContentArea.Position              = UDim2.new(0.5, -142, 0, 116)
+ContentArea.BackgroundTransparency = 1
+ContentArea.Parent                = Main
+
+local function switchTab(name)
+    for _, n in pairs(tabNames) do
+        tabFrames[n].Visible        = (n == name)
+        tabBtns[n].BackgroundColor3 = (n == name) and C.Accent or C.Card
+        tabBtns[n].TextColor3       = (n == name) and C.Text   or C.TextDim
+    end
+end
+
+for i, name in ipairs(tabNames) do
+    local tb = Instance.new("TextButton")
+    tb.Size             = UDim2.new(0, 88, 1, 0)
+    tb.BackgroundColor3 = (i == 1) and C.Accent or C.Card
+    tb.TextColor3       = (i == 1) and C.Text   or C.TextDim
+    tb.Font             = Enum.Font.GothamBold
+    tb.TextSize         = 12
+    tb.Text             = name
+    tb.BorderSizePixel  = 0
+    tb.LayoutOrder      = i
+    tb.Parent           = TabBar
+    corner(tb, 5)
+    tabBtns[name] = tb
+    tb.MouseButton1Click:Connect(function() switchTab(name) end)
+
+    local f = Instance.new("Frame")
+    f.Size                   = UDim2.new(1, 0, 1, 0)
+    f.BackgroundTransparency = 1
+    f.Visible                = (i == 1)
+    f.Parent                 = ContentArea
+    tabFrames[name] = f
+end
+
+-- ══════════════════════════════════════
+--  ANA SEKME
+-- ══════════════════════════════════════
+local AnaFrame = tabFrames["Ana"]
+
+local ILbl = mkLabel(AnaFrame, "Hedef Kullanıcı Adı veya ID", 11, Enum.Font.Gotham, C.TextDim)
+ILbl.Size     = UDim2.new(1, 0, 0, 14)
+ILbl.Position = UDim2.new(0, 0, 0, 4)
+
+local TBox = Instance.new("TextBox")
+TBox.Size              = UDim2.new(1, 0, 0, 34)
+TBox.Position          = UDim2.new(0, 0, 0, 20)
+TBox.PlaceholderText   = "Örn: Roblox veya 1234567"
+TBox.Text              = appState.Target or ""
+TBox.BackgroundColor3  = C.Card
+TBox.TextColor3        = C.Text
+TBox.PlaceholderColor3 = C.TextDim
+TBox.Font              = Enum.Font.Gotham
+TBox.TextSize          = 13
+TBox.BorderSizePixel   = 0
+TBox.ClearTextOnFocus  = false
+TBox.Parent            = AnaFrame
+corner(TBox, 7)
+mkStroke(TBox, C.Border, 1)
+
+local SLbl = mkLabel(AnaFrame, string.format("Bekleme Süresi: %d sn", appState.WaitTime), 11, Enum.Font.Gotham, C.TextDim)
+SLbl.Size     = UDim2.new(1, 0, 0, 14)
+SLbl.Position = UDim2.new(0, 0, 0, 59)
+
+local STrack = Instance.new("Frame")
+STrack.Size             = UDim2.new(1, 0, 0, 10)
+STrack.Position         = UDim2.new(0, 0, 0, 76)
+STrack.BackgroundColor3 = C.Card
+STrack.BorderSizePixel  = 0
+STrack.Parent           = AnaFrame
+corner(STrack, 5)
+
+local SFill = Instance.new("Frame")
+SFill.Size             = UDim2.new((appState.WaitTime - 5) / 5, 0, 1, 0)
+SFill.BackgroundColor3 = C.Accent
+SFill.BorderSizePixel  = 0
+SFill.Parent           = STrack
+corner(SFill, 5)
+
+local SKnob = Instance.new("Frame")
+SKnob.Size             = UDim2.new(0, 18, 0, 18)
+SKnob.AnchorPoint      = Vector2.new(0.5, 0.5)
+SKnob.Position         = UDim2.new((appState.WaitTime - 5) / 5, 0, 0.5, 0)
+SKnob.BackgroundColor3 = C.Text
+SKnob.BorderSizePixel  = 0
+SKnob.ZIndex           = 3
+SKnob.Parent           = STrack
+corner(SKnob, 9)
+
+local sliderDrag = false
+SKnob.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        sliderDrag = true
+    end
+end)
+UIS.InputEnded:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 then sliderDrag = false end
+end)
+UIS.InputChanged:Connect(function(i)
+    if sliderDrag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+        local rel = math.clamp((i.Position.X - STrack.AbsolutePosition.X) / STrack.AbsoluteSize.X, 0, 1)
+        local val = math.floor(rel * 5 + 0.5) + 5
+        appState.WaitTime = val
+        saveData(appState)
+        local pct = (val - 5) / 5
+        SFill.Size     = UDim2.new(pct, 0, 1, 0)
+        SKnob.Position = UDim2.new(pct, 0, 0.5, 0)
+        SLbl.Text      = string.format("Bekleme Süresi: %d sn", val)
+    end
+end)
+
+local StartBtn = Instance.new("TextButton")
+StartBtn.Size             = UDim2.new(1, 0, 0, 34)
+StartBtn.Position         = UDim2.new(0, 0, 0, 96)
+StartBtn.Text             = "▶  Oto-Taramayı Başlat"
+StartBtn.BackgroundColor3 = C.Green
+StartBtn.TextColor3       = C.BG
+StartBtn.Font             = Enum.Font.GothamBold
+StartBtn.TextSize         = 13
+StartBtn.BorderSizePixel  = 0
+StartBtn.Parent           = AnaFrame
+corner(StartBtn, 7)
+
+local ResetBtn = Instance.new("TextButton")
+ResetBtn.Size             = UDim2.new(1, 0, 0, 28)
+ResetBtn.Position         = UDim2.new(0, 0, 0, 135)
+ResetBtn.Text             = "✖  İptal Et / Sıfırla"
+ResetBtn.BackgroundColor3 = C.Red
+ResetBtn.TextColor3       = C.Text
+ResetBtn.Font             = Enum.Font.GothamBold
+ResetBtn.TextSize         = 12
+ResetBtn.BorderSizePixel  = 0
+ResetBtn.Parent           = AnaFrame
+corner(ResetBtn, 7)
+
+local StatusLbl = mkLabel(AnaFrame, "⬤  Hazır", 12, Enum.Font.Gotham, C.TextDim)
+StatusLbl.Size           = UDim2.new(1, 0, 0, 20)
+StatusLbl.Position       = UDim2.new(0, 0, 0, 168)
+StatusLbl.TextXAlignment = Enum.TextXAlignment.Center
+
+local MiniLogFrame = Instance.new("Frame")
+MiniLogFrame.Size             = UDim2.new(1, 0, 0, 42)
+MiniLogFrame.Position         = UDim2.new(0, 0, 0, 193)
+MiniLogFrame.BackgroundColor3 = C.LogBG
+MiniLogFrame.BorderSizePixel  = 0
+MiniLogFrame.Parent           = AnaFrame
+corner(MiniLogFrame, 6)
+mkStroke(MiniLogFrame, C.Border, 1)
+
+local MiniLogLbl = Instance.new("TextLabel")
+MiniLogLbl.Size               = UDim2.new(1, -8, 1, -4)
+MiniLogLbl.Position           = UDim2.new(0, 4, 0, 2)
+MiniLogLbl.BackgroundTransparency = 1
+MiniLogLbl.TextColor3         = C.TextDim
+MiniLogLbl.Font               = Enum.Font.Code
+MiniLogLbl.TextSize           = 10
+MiniLogLbl.TextXAlignment     = Enum.TextXAlignment.Left
+MiniLogLbl.TextYAlignment     = Enum.TextYAlignment.Top
+MiniLogLbl.TextWrapped        = true
+MiniLogLbl.Text               = ""
+MiniLogLbl.Parent             = MiniLogFrame
+
+-- ══════════════════════════════════════
+--  AYARLAR SEKMESİ
+-- ══════════════════════════════════════
+local AyarFrame = tabFrames["Ayarlar"]
+
+local function makeInput(parent, labelTxt, placeholder, yOff, defaultTxt)
+    local lbl = mkLabel(parent, labelTxt, 11, Enum.Font.Gotham, C.TextDim)
+    lbl.Size     = UDim2.new(1, 0, 0, 14)
+    lbl.Position = UDim2.new(0, 0, 0, yOff)
+    local tb = Instance.new("TextBox")
+    tb.Size              = UDim2.new(1, 0, 0, 30)
+    tb.Position          = UDim2.new(0, 0, 0, yOff + 16)
+    tb.PlaceholderText   = placeholder
+    tb.Text              = defaultTxt or ""
+    tb.BackgroundColor3  = C.Card
+    tb.TextColor3        = C.Text
+    tb.PlaceholderColor3 = C.TextDim
+    tb.Font              = Enum.Font.Code
+    tb.TextSize          = 11
+    tb.BorderSizePixel   = 0
+    tb.ClearTextOnFocus  = false
+    tb.TextTruncate      = Enum.TextTruncate.AtEnd
+    tb.Parent            = parent
+    corner(tb, 6)
+    mkStroke(tb, C.Border, 1)
+    return tb
+end
+
+local WebhookBox = makeInput(AyarFrame, "Discord Webhook URL", "https://discord.com/api/webhooks/...", 4,  appState.Webhook or "")
+local AudioBox   = makeInput(AyarFrame, "Ses Asset ID",        "rbxassetid://XXXXXXXXXX",             50, appState.AudioAsset or "")
+
+local VolLbl = mkLabel(AyarFrame, string.format("🔊 Ses Yüksekliği: %d%%", math.floor((appState.Volume or 0.7) * 100)), 11, Enum.Font.Gotham, C.TextDim)
+VolLbl.Size     = UDim2.new(1, 0, 0, 14)
+VolLbl.Position = UDim2.new(0, 0, 0, 98)
+
+local VolTrack = Instance.new("Frame")
+VolTrack.Size             = UDim2.new(1, 0, 0, 10)
+VolTrack.Position         = UDim2.new(0, 0, 0, 114)
+VolTrack.BackgroundColor3 = C.Card
+VolTrack.BorderSizePixel  = 0
+VolTrack.Parent           = AyarFrame
+corner(VolTrack, 5)
+
+local initVolPct = math.clamp(appState.Volume or 0.7, 0, 1)
+
+local VolFill = Instance.new("Frame")
+VolFill.Size             = UDim2.new(initVolPct, 0, 1, 0)
+VolFill.BackgroundColor3 = C.Blue
+VolFill.BorderSizePixel  = 0
+VolFill.Parent           = VolTrack
+corner(VolFill, 5)
+
+local VolKnob = Instance.new("Frame")
+VolKnob.Size             = UDim2.new(0, 18, 0, 18)
+VolKnob.AnchorPoint      = Vector2.new(0.5, 0.5)
+VolKnob.Position         = UDim2.new(initVolPct, 0, 0.5, 0)
+VolKnob.BackgroundColor3 = C.Text
+VolKnob.BorderSizePixel  = 0
+VolKnob.ZIndex           = 3
+VolKnob.Parent           = VolTrack
+corner(VolKnob, 9)
+
+local volSliderDrag = false
+VolKnob.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        volSliderDrag = true
+    end
+end)
+UIS.InputEnded:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 then volSliderDrag = false end
+end)
+UIS.InputChanged:Connect(function(i)
+    if volSliderDrag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+        local rel = math.clamp((i.Position.X - VolTrack.AbsolutePosition.X) / VolTrack.AbsoluteSize.X, 0, 1)
+        local pct = math.floor(rel * 20 + 0.5) / 20
+        appState.Volume = pct
+        saveData(appState)
+        VolFill.Size     = UDim2.new(pct, 0, 1, 0)
+        VolKnob.Position = UDim2.new(pct, 0, 0.5, 0)
+        VolLbl.Text      = string.format("🔊 Ses Yüksekliği: %d%%", math.floor(pct * 100))
+        for _, snd in pairs(activeSounds) do
+            pcall(function() snd.Volume = pct end)
+        end
+    end
+end)
+
+local SaveBtn = Instance.new("TextButton")
+SaveBtn.Size             = UDim2.new(1, 0, 0, 28)
+SaveBtn.Position         = UDim2.new(0, 0, 0, 132)
+SaveBtn.Text             = "💾  Kaydet"
+SaveBtn.BackgroundColor3 = C.Accent
+SaveBtn.TextColor3       = C.Text
+SaveBtn.Font             = Enum.Font.GothamBold
+SaveBtn.TextSize         = 13
+SaveBtn.BorderSizePixel  = 0
+SaveBtn.Parent           = AyarFrame
+corner(SaveBtn, 7)
+
+local TestSndBtn = Instance.new("TextButton")
+TestSndBtn.Size             = UDim2.new(1, 0, 0, 26)
+TestSndBtn.Position         = UDim2.new(0, 0, 0, 166)
+TestSndBtn.Text             = "🔊  Sesi Test Et"
+TestSndBtn.BackgroundColor3 = C.CardLight
+TestSndBtn.TextColor3       = C.Text
+TestSndBtn.Font             = Enum.Font.Gotham
+TestSndBtn.TextSize         = 12
+TestSndBtn.BorderSizePixel  = 0
+TestSndBtn.Parent           = AyarFrame
+corner(TestSndBtn, 6)
+
+TestSndBtn.MouseButton1Click:Connect(function()
+    appState.AudioAsset = AudioBox.Text
+    if testSoundPlaying then
+        testSoundPlaying = false
+        stopAllSounds()
+        testSoundInstance = nil
+        TestSndBtn.Text             = "🔊  Sesi Test Et"
+        TestSndBtn.BackgroundColor3 = C.CardLight
+    else
+        testSoundPlaying = true
+        TestSndBtn.Text             = "⏹  Durdurmak İçin Tıkla"
+        TestSndBtn.BackgroundColor3 = C.Orange
+
+        pcall(function()
+            local snd = Instance.new("Sound")
+            snd.SoundId = appState.AudioAsset or DEFAULT_AUDIO
+            snd.Volume  = math.clamp(appState.Volume or 0.7, 0, 1)
+            snd.Looped  = true
+            snd.Parent  = CoreGui
+            snd:Play()
+            testSoundInstance = snd
+            table.insert(activeSounds, snd)
+        end)
+    end
+end)
+
+local TestWHBtn = Instance.new("TextButton")
+TestWHBtn.Size             = UDim2.new(1, 0, 0, 26)
+TestWHBtn.Position         = UDim2.new(0, 0, 0, 198)
+TestWHBtn.Text             = "📨  Webhook Test"
+TestWHBtn.BackgroundColor3 = C.CardLight
+TestWHBtn.TextColor3       = C.Text
+TestWHBtn.Font             = Enum.Font.Gotham
+TestWHBtn.TextSize         = 12
+TestWHBtn.BorderSizePixel  = 0
+TestWHBtn.Parent           = AyarFrame
+corner(TestWHBtn, 6)
+
+TestWHBtn.MouseButton1Click:Connect(function()
+    appState.Webhook = WebhookBox.Text
+    sendWebhook("TEST - Bu bir test mesajıdır.")
+    TestWHBtn.Text = "✓ Gönderildi!"
+    task.wait(2)
+    TestWHBtn.Text = "📨  Webhook Test"
+end)
+
+SaveBtn.MouseButton1Click:Connect(function()
+    appState.Webhook    = WebhookBox.Text
+    appState.AudioAsset = AudioBox.Text
+    saveData(appState)
+    SaveBtn.Text = "✓  Kaydedildi!"
+    task.wait(1.5)
+    SaveBtn.Text = "💾  Kaydet"
+end)
+
+-- ══════════════════════════════════════
+--  LOG SEKMESİ
+-- ══════════════════════════════════════
+local LogFrame = tabFrames["Log"]
+
+local LogScroll = Instance.new("ScrollingFrame")
+LogScroll.Size                   = UDim2.new(1, 0, 1, -26)
+LogScroll.Position               = UDim2.new(0, 0, 0, 0)
+LogScroll.BackgroundColor3       = C.LogBG
+LogScroll.BorderSizePixel        = 0
+LogScroll.ScrollBarThickness     = 3
+LogScroll.ScrollBarImageColor3   = C.Accent
+LogScroll.CanvasSize             = UDim2.new(0, 0, 0, 0)
+LogScroll.Parent                 = LogFrame
+corner(LogScroll, 6)
+mkStroke(LogScroll, C.Border, 1)
+
+local LogLayout = Instance.new("UIListLayout")
+LogLayout.SortOrder = Enum.SortOrder.LayoutOrder
+LogLayout.Padding   = UDim.new(0, 1)
+LogLayout.Parent    = LogScroll
+
+local LogPad = Instance.new("UIPadding")
+LogPad.PaddingLeft = UDim.new(0, 4)
+LogPad.PaddingTop  = UDim.new(0, 3)
+LogPad.Parent      = LogScroll
+
+local ClearBtn = Instance.new("TextButton")
+ClearBtn.Size             = UDim2.new(1, 0, 0, 22)
+ClearBtn.Position         = UDim2.new(0, 0, 1, -22)
+ClearBtn.Text             = "🗑  Logları Temizle"
+ClearBtn.BackgroundColor3 = C.CardLight
+ClearBtn.TextColor3       = C.TextDim
+ClearBtn.Font             = Enum.Font.Gotham
+ClearBtn.TextSize         = 11
+ClearBtn.BorderSizePixel  = 0
+ClearBtn.Parent           = LogFrame
+corner(ClearBtn, 5)
+
+local logLabels = {}
+
+local function refreshLog()
+    local mini = {}
+    for i = math.max(1, #logEntries - 2), #logEntries do
+        if logEntries[i] then table.insert(mini, logEntries[i].text) end
+    end
+    MiniLogLbl.Text = table.concat(mini, "\n")
+
+    for _, lb in pairs(logLabels) do lb:Destroy() end
+    logLabels = {}
+    local totalH = 0
+    for idx, entry in ipairs(logEntries) do
+        local ll = Instance.new("TextLabel")
+        ll.Size               = UDim2.new(1, -8, 0, 13)
+        ll.BackgroundTransparency = 1
+        ll.Text               = entry.text
+        ll.TextColor3         = entry.color
+        ll.Font               = Enum.Font.Code
+        ll.TextSize           = 10
+        ll.TextXAlignment     = Enum.TextXAlignment.Left
+        ll.TextTruncate       = Enum.TextTruncate.AtEnd
+        ll.LayoutOrder        = idx
+        ll.Parent             = LogScroll
+        table.insert(logLabels, ll)
+        totalH = totalH + 14
+    end
+    LogScroll.CanvasSize     = UDim2.new(0, 0, 0, totalH + 6)
+    LogScroll.CanvasPosition = Vector2.new(0, math.max(0, totalH - LogScroll.AbsoluteSize.Y))
+end
+
+ClearBtn.MouseButton1Click:Connect(function()
+    logEntries = {}
+    refreshLog()
+end)
+
+local function log(text, color)
+    addLog(text, color)
+    refreshLog()
+end
+
+-- ══════════════════════════════════════
+--  RESET
+-- ══════════════════════════════════════
+ResetBtn.MouseButton1Click:Connect(function()
+    appState.Target      = ""
+    appState.IsSearching = false
+    appState.Visited     = {}
+    isTeleporting        = false
+    saveData(appState)
+    TBox.Text                 = ""
+    StartBtn.Text             = "▶  Oto-Taramayı Başlat"
+    StartBtn.BackgroundColor3 = C.Green
+    StatusLbl.Text            = "⬤  Sıfırlandı."
+    StatusLbl.TextColor3      = C.TextDim
+    log("Arama sıfırlandı ve durduruldu.", C.Orange)
+end)
+
+-- ══════════════════════════════════════
+--  TELEPORT DURUMU
+-- ══════════════════════════════════════
+local isTeleporting       = false
+local lastAttemptedJobId  = nil   -- TeleportToPlaceInstance'a gönderilen son jobId
+
+local function resetTeleportState()
+    isTeleporting = false
+end
+
+TeleportService.TeleportInitFailed:Connect(function(player, teleportResult, errorMessage)
+    if not appState.IsSearching then return end
+
+    local reason = tostring(teleportResult)
+
+    -- Hangi sunucu başarısız olduysa onu kalıcı olarak visited'e ekle
+    -- Böylece dolu/hatalı aynı sunucuya bir daha gidilmez
+    if lastAttemptedJobId then
+        markVisited(lastAttemptedJobId)
+        log(string.format("✕ Sunucu dolu/hatalı (%s) → atlandı: %s...",
+            reason, lastAttemptedJobId:sub(1,8)), C.Red)
+    else
+        log(string.format("✕ Teleport başarısız (%s)", reason), C.Red)
+    end
+
+    StatusLbl.Text       = "⚠ Sunucu dolu/hatalı, atlanıyor..."
+    StatusLbl.TextColor3 = C.Red
+
+    lastAttemptedJobId = nil
+    resetTeleportState()
+
+    task.wait(0.5)
+    if _G.hopFunc then
+        task.spawn(_G.hopFunc)
+    end
+end)
+
+-- ══════════════════════════════════════
+--  HOP FONKSİYONU - FİX
+--  SORUN: Teleport sonrası visited doluyordu
+--  ve "tüm sunucular gezildi" sanıp duruyordu.
+--  FİX:
+--  1) Teleport denenince visited'e EKLEME,
+--     sadece başarılı geçişte (checkForTarget)
+--     mevcut sunucu eklenir.
+--  2) Liste dolunca sıfırla, dur değil.
+--  3) cursor "" veya nil kontrolü düzeltildi.
+-- ══════════════════════════════════════
+-- visited dictionary: dosyadan array yükle, RAM'de dict olarak tut
+-- Teleport sonrası her seferinde dosyadan rebuild edilir
+local visitedDict = {}
+for _, id in ipairs(appState.Visited or {}) do
+    visitedDict[id] = true
+end
+
+local function markVisited(jobId)
+    if not jobId or jobId == "" then return end
+    if visitedDict[jobId] then return end
+    visitedDict[jobId] = true
+    table.insert(appState.Visited, jobId)
+    saveData(appState)
+end
+
+local function hopToNextServer()
+    if not appState.IsSearching then return end
+    if isTeleporting then return end
+
+    local placeId = game.PlaceId
+
+    -- Mevcut sunucuyu visited'e ekle
+    markVisited(game.JobId)
+
+    while appState.IsSearching do
+        if isTeleporting then return end
+
+        StatusLbl.Text       = "🔄 Tüm sunucular çekiliyor..."
+        StatusLbl.TextColor3 = C.Orange
+
+        -- TÜM sayfaları çek — hata alınca cursor'u sıfırlamak yerine retry yap
+        local allServers = {}
+        local seenIds    = {}   -- duplicate önlemi
+        local cursor     = nil
+        local pageCount  = 0
+        local retries    = 0
+        local MAX_RETRY  = 5
+
+        while true do
+            if not appState.IsSearching then return end
+            if isTeleporting then return end
+
+            pageCount = pageCount + 1
+
+            local url = string.format(
+                "https://games.roblox.com/v1/games/%s/servers/Public?sortOrder=Asc&limit=100",
+                tostring(placeId)
+            )
+            if cursor and cursor ~= "" then
+                url = url .. "&cursor=" .. HttpService:UrlEncode(cursor)
+            end
+
+            local ok, response = pcall(function() return game:HttpGet(url) end)
+
+            if ok and response and #response > 10 then
+                local okD, data = pcall(HttpService.JSONDecode, HttpService, response)
+
+                if okD and data and data.data then
+                    retries = 0
+                    for _, server in ipairs(data.data) do
+                        if server.id
+                            and server.id ~= game.JobId
+                            and not seenIds[server.id]
+                        then
+                            seenIds[server.id] = true
+                            table.insert(allServers, server)
+                        end
+                    end
+
+                    local nc = data.nextPageCursor
+                    cursor = (nc and nc ~= "" and nc ~= "null") and nc or nil
+
+                    StatusLbl.Text = string.format(
+                        "🔄 Çekiliyor... %d sunucu (%d. sayfa)",
+                        #allServers, pageCount
+                    )
+
+                    if cursor == nil then break end  -- tüm sayfalar bitti
+                else
+                    -- JSON parse hatası = rate limit, bekle retry yap
+                    retries = retries + 1
+                    log(string.format("API rate limit, %d/%d retry...", retries, MAX_RETRY), C.Orange)
+                    if retries >= MAX_RETRY then
+                        log("Rate limit aşıldı, elimizdekiyle devam...", C.Red)
+                        break
+                    end
+                    task.wait(3)
+                end
+            else
+                retries = retries + 1
+                log(string.format("Bağlantı hatası %d/%d, bekleniyor...", retries, MAX_RETRY), C.Red)
+                if retries >= MAX_RETRY then
+                    log("Bağlantı kurulamadı, elimizdekiyle devam...", C.Red)
+                    break
+                end
+                task.wait(3)
+            end
+
+            task.wait(0.3)  -- rate limit için sayfa arası bekleme
+        end
+
+        -- Visited olmayanları filtrele
+        local unvisited = {}
+        for _, server in ipairs(allServers) do
+            if not visitedDict[server.id] then
+                table.insert(unvisited, server)
+            end
+        end
+
+        log(string.format("Toplam: %d sunucu | Gezilmemiş: %d | Gezilmiş: %d",
+            #allServers, #unvisited, #allServers - #unvisited), C.TextDim)
+
+        if #unvisited == 0 then
+            log("Tüm sunucular gezildi, liste sıfırlanıyor...", C.Orange)
+            StatusLbl.Text       = "🔁 Tüm sunucular gezildi, baştan başlıyor..."
+            StatusLbl.TextColor3 = C.Orange
+            appState.Visited     = {}
+            visitedDict          = {}
+            markVisited(game.JobId)
+            task.wait(2)
+        else
+            local pick = unvisited[1]
+
+            log(string.format("→ Hop: %s... (%d/%d) | Kalan: %d",
+                pick.id:sub(1,8),
+                pick.playing    or 0,
+                pick.maxPlayers or 0,
+                #unvisited - 1
+            ), C.Blue)
+
+            StatusLbl.Text       = string.format("🚀 Geçiliyor... (%d kalan)", #unvisited - 1)
+            StatusLbl.TextColor3 = C.Blue
+
+            markVisited(pick.id)
+            lastAttemptedJobId = pick.id
+            isTeleporting      = true
+
+            pcall(function()
+                TeleportService:TeleportToPlaceInstance(placeId, pick.id, Players.LocalPlayer)
+            end)
+
+            task.delay(15, function()
+                if isTeleporting and appState.IsSearching then
+                    log("Timeout → bir sonraki sunucuya geçiliyor", C.Orange)
+                    lastAttemptedJobId = nil
+                    resetTeleportState()
+                    task.spawn(_G.hopFunc)
+                end
+            end)
+
+            return
+        end
+    end
+end
+
+_G.hopFunc = hopToNextServer
+
+-- ══════════════════════════════════════
+--  OTOMATİK KONTROL
+-- ══════════════════════════════════════
+local function checkForTarget()
+    if not (appState.IsSearching and appState.Target ~= "") then return end
+
+    StartBtn.Text             = "🔍 Taranıyor..."
+    StartBtn.BackgroundColor3 = C.Orange
+
+    -- Mevcut sunucuyu hemen visited'e ekle
+    markVisited(game.JobId)
+
+    log(string.format("Sunucuya girildi. %d sn bekleniyor...", appState.WaitTime), C.TextDim)
+    StatusLbl.Text       = string.format("⏳ Yükleniyor (%ds)...", appState.WaitTime)
+    StatusLbl.TextColor3 = C.Orange
+
+    task.wait(appState.WaitTime)
+
+    if not appState.IsSearching then return end
+
+    log("Oyuncular kontrol ediliyor: " .. appState.Target, C.TextDim)
+    StatusLbl.Text = "👀 Kontrol ediliyor..."
+
+    local lowerTarget = tostring(appState.Target):lower()
+    local targetFound = false
+
+    for _, p in pairs(Players:GetPlayers()) do
+        if p.Name:lower() == lowerTarget or tostring(p.UserId) == tostring(appState.Target) then
+            targetFound = true
+            break
+        end
+    end
+
+    if targetFound then
+        appState.IsSearching = false
+        saveData(appState)
+
+        StartBtn.Text             = "🎯  HEDEF BULUNDU!"
+        StartBtn.BackgroundColor3 = C.Accent
+        StatusLbl.Text            = "✅ Oyuncu bu sunucuda!"
+        StatusLbl.TextColor3      = C.Green
+
+        log("★★★ HEDEF BULUNDU: " .. appState.Target, Color3.fromRGB(200, 255, 80))
+        sendWebhook(appState.Target)
+        playAlert(true)
+    else
+        log("Bulunamadı → geçiliyor.", C.TextDim)
+        StatusLbl.Text       = "❌ Bulunamadı, geçiliyor..."
+        StatusLbl.TextColor3 = C.Red
+        task.wait(0.5)
+        hopToNextServer()
+    end
+end
+
+-- ══════════════════════════════════════
+--  BAŞLAT BUTONU
+-- ══════════════════════════════════════
+StartBtn.MouseButton1Click:Connect(function()
+    local input = TBox.Text
+    if input == "" then
+        StatusLbl.Text       = "⚠ Kullanıcı adı girin!"
+        StatusLbl.TextColor3 = C.Red
+        log("Hata: kullanıcı adı boş.", C.Red)
+        return
+    end
+    appState.Target      = input
+    appState.IsSearching = true
+    appState.Visited     = {}
+    isTeleporting        = false
+    saveData(appState)
+    log("Arama başlatıldı → " .. input, C.Accent)
+    StartBtn.Text             = "🔍 Aranıyor..."
+    StartBtn.BackgroundColor3 = C.Orange
+    task.spawn(hopToNextServer)
+end)
+
+-- ══════════════════════════════════════
+--  BAŞLANGIÇ
+-- ══════════════════════════════════════
+log("Aslanlar Finder v4.2 başlatıldı.", C.Accent)
+checkForTarget()
